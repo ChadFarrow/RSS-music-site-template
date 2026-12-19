@@ -11,7 +11,7 @@ import { POST } from '../app/api/nostr/publish/route';
 import { boostRecords, customRecordOf, toWebLNRecords } from '../lib/boost-records';
 import { invoiceMsats } from '../lib/lnurl-invoice';
 import { LNURLService } from '../lib/lnurl-service';
-import { extractPaymentRecipients, extractTrackPaymentRecipients, recipientsOfValue } from '../lib/payment-recipient-utils';
+import { extractPaymentRecipients, extractTrackPaymentRecipients, whyNobodyIsPaid, recipientsOfValue } from '../lib/payment-recipient-utils';
 import { makeAutoBoostPayment } from '../utils/payment-utils';
 
 let checks = 0;
@@ -172,11 +172,19 @@ async function main() {
   const sent: any[] = [];
   (globalThis as any).localStorage = { getItem: () => null };
   (globalThis as any).window = { webln: { enabled: true, keysend: async (k: any) => { sent.push(k); return { preimage: '00' }; }, sendPayment: async () => ({}) } };
-  await makeAutoBoostPayment({ amount: 100, description: 'd', recipients: fountain, fallbackRecipient: 'x', boostMetadata: metadata });
+  await makeAutoBoostPayment({ amount: 100, description: 'd', recipients: fountain, boostMetadata: metadata });
+  const keysends = sent.splice(0);
+  const toNobody = [];
+  for (const recipients of [undefined, [], [{ ...fountain[0], split: 0 }]]) toNobody.push(await makeAutoBoostPayment({ amount: 100, description: 'd', recipients, boostMetadata: metadata }));
   [console.log, console.error, console.warn] = quiet;
   globalThis.fetch = realFetch;
   for (const [what, , got, want] of answers) equal(got, want, what);
-  equal(sent.map((k) => [k.amount, k.customRecords[906608], JSON.parse(k.customRecords[7629169]).value_msat]), [[79, 'user-1', 79000], [20, 'user-2', 20000]], 'the auto boost sends each payee its own record');
+  equal(toNobody.map((r) => `${r.success} ${r.error}`), Array(3).fill('false its feed names nobody to pay'), 'a list that names nobody: the auto boost fails and says why');
+  equal(sent.length, 0, 'and sends nothing');
+  const share = (split: number) => ({ ...fountain[0], split });
+  equal([whyNobodyIsPaid(50, null), whyNobodyIsPaid(1, [share(1), share(1)]), whyNobodyIsPaid(1, [share(1)]), whyNobodyIsPaid(50, [share(99), share(1)])],
+    ['its feed names nobody to pay', '1 sat is less than 1 sat for each of its 2 payees', undefined, undefined], 'nobody is paid: no list, or every share is below 1 sat');
+  equal(keysends.map((k) => [k.amount, k.customRecords[906608], JSON.parse(k.customRecords[7629169]).value_msat]), [[79, 'user-1', 79000], [20, 'user-2', 20000]], 'the auto boost sends each payee its own record');
 
   console.log(`✅ ${checks} checks passed (${cached} albums and songs of the site, ${withPair} rows with a pair)`);
 }
