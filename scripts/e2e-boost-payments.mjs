@@ -18,7 +18,7 @@
 // albums of public/static-albums.json would send, and checks nothing: run it on two builds to compare them.
 
 import { spawn } from 'node:child_process';
-import { readFileSync, rmSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -33,6 +33,7 @@ const PHONE = { width: 390, height: 844, deviceScaleFactor: 2, mobile: true };
 const DESKTOP = { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false };
 const MESSAGE = 'hello from e2e';
 const LIVE = process.env.VERCEL_ENV === 'production';
+const SHOTS = process.env.E2E_SHOT_DIR; // a folder: save a picture of each window of the lane `nobody`
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const slug = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
@@ -69,6 +70,7 @@ const FIXTURES = SHOW.length > 0
     album('E2E Greedy', value('lnaddress', row('lnaddress', 'Greedy', 'greedy@wavlake.example', 50), row('lnaddress', 'Honest', 'honest@wavlake.example', 50)), {}),
     album('E2E Offline', value('keysend', row('node', 'Back', NODE.back, 20), row('node', 'Gone', NODE.gone, 30), row('node', 'Plain', NODE.plain, 50)), {}),
     album('E2E Gone', value('keysend', row('node', 'Gone', NODE.gone, 100)), {}),
+    album('E2E Nobody', {}, {}),
   ];
 /** Payee, sats and the payee's own record of each payment. */
 const PAYS = {
@@ -304,6 +306,7 @@ async function openTab(browserContextId, { screen, nwc = false }) {
         return keysendLine(lane, params.pubkey, params.amount / 1000, Object.fromEntries(params.tlv_records.map((r) => [r.type, Buffer.from(r.value, 'hex').toString()])));
       });
     },
+    shot: async (file) => writeFileSync(file, Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' })).data, 'base64')),
     splits: () => run(() => {
       const b = [...document.querySelectorAll('button')].filter((x) => x.textContent.includes('Payment Distribution')).pop();
       b.click();
@@ -395,6 +398,32 @@ const lanes = {
     ]) {
       await play[from](title);
       equalPays(lane, await tab.boost(lane, nowPlaying(tab), want.length), want, `played from the ${from} page, ${what}`);
+    }
+  },
+
+  async nobody(lane, context) {
+    const tab = await openTab(context, { screen: PHONE });
+    const album = () => tab.go('/album/e2e-nobody', boostButtons);
+    for (const [from, start, open] of [
+      ['the album', album, press(tab, 0)],
+      ['a song', album, press(tab, 1)],
+      ['Now Playing', async () => { await album(); await tab.run(() => [...document.querySelectorAll('button')].find((x) => /^Play/.test(x.textContent.trim())).click()); }, nowPlaying(tab)],
+      ['the home page', () => tab.go('/', cards), inCard(tab, 'E2E Nobody', 'button[aria-label^="Boost "]')],
+    ]) {
+      await start();
+      await open();
+      const box = await tab.until(() => {
+        const button = [...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === 'Send 50 sats').pop();
+        if (!button) return window.dispatchEvent(new Event('focus')) && null; // the site looks for the wallet on focus
+        button.scrollIntoView({ block: 'center' });
+        const line = [...document.querySelectorAll('p')].filter((p) => p.textContent.startsWith('No boost here')).pop();
+        return { line: line?.textContent, seen: !!line && line.getBoundingClientRect().bottom < button.getBoundingClientRect().top, off: button.disabled, splits: document.body.innerText.includes('Payment Distribution'), overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+      });
+      check(lane, box?.line === 'No boost here: its feed names nobody to pay.' && box.seen && box.off && !box.splits && box.overflow <= 0, `${from}: a line and no Send ${JSON.stringify(box)}`);
+      if (SHOTS) await tab.shot(join(SHOTS, `nobody-${slug(from)}.png`));
+      await tab.run(() => [...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === 'Send 50 sats').pop().click());
+      await sleep(800);
+      equalPays(lane, await tab.run(() => [...window.__paid.keysends, ...window.__paid.invoices, ...window.__invoices].map(String)), [], `${from}: nothing is sent`);
     }
   },
 
