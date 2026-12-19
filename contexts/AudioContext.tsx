@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useState, useRef, useEffect, useCallback } from 'react';
 import { toast } from '@/components/Toast';
 import { getSiteName } from '@/lib/site-config';
+import type { PaymentRecipient } from '@/lib/types/album';
 
 interface Track {
   title: string;
@@ -26,6 +27,8 @@ interface Track {
       customValue?: string;
     }>;
   };
+  /** Who a boost of this song pays. The place that starts the queue sets it, from the song and its album. */
+  paymentRecipients?: PaymentRecipient[];
   // Podcast GUIDs for Nostr boost tagging
   guid?: string;
   podcastGuid?: string; // podcast:guid at item level

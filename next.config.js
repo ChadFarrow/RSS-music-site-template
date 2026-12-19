@@ -95,6 +95,11 @@ const withPWA = require('next-pwa')({
 // A private key must not get into the code that visitors download
 require('./lib/check-public-env').assertNoPublicPrivateKey(process.env);
 
+// In the build log: only the live site posts boost notes (lib/outbound-guard.ts), and without VERCEL_ENV it posts
+// none and shows no error. "missing" on Vercel means that the project setting "Automatically expose System
+// Environment Variables" is off.
+console.log(`Boost notes: ${process.env.VERCEL_ENV === 'production' ? 'the live site' : `off, VERCEL_ENV is ${process.env.VERCEL_ENV || 'missing'}`}`);
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // Domain configuration for Vercel deployment
