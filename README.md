@@ -167,7 +167,13 @@ Lightning/Value4Value payments are **optional** but fully supported. To enable L
 - WebLN: Browser extension wallets (Alby, Zeus, etc.)
 - NWC (Nostr Wallet Connect): Alby Hub, Mutiny, and other NWC-compatible wallets
 - Lightning Addresses: user@getalby.com, user@strike.me, etc.
-- Node Pubkeys: Direct keysend to Lightning node addresses
+- Node Pubkeys: Direct keysend to Lightning node addresses, with the `customKey` and `customValue` of each payee in your feed
+
+**Test a boost without a wallet or a payment** (a production build with `NEXT_PUBLIC_ENABLE_LIGHTNING=true`; the second one needs macOS and Chrome):
+```bash
+npx tsx scripts/check-boost-payments.ts
+node scripts/e2e-boost-payments.mjs
+```
 
 ### Nostr Integration
 
@@ -191,6 +197,8 @@ To give your site a permanent Nostr identity for posting boosts:
    ```
    - **Important:** Never give the `nsec1...` key a name that starts with `NEXT_PUBLIC_`. Next.js puts those values in the code that every visitor downloads, and anyone with the key can post as your site's account. The build stops when it finds one.
    - **If your site used `NEXT_PUBLIC_SITE_NOSTR_NSEC` before:** remove that variable and make a new key. Treat the old key as public.
+
+**Which boosts get a note:** only those on your live site, and only when both keys are set. A boost without them still pays the artists, but no note goes to Nostr. A preview, `npm run dev` and a local copy of the site post nothing, so your tests do not look like real boosts. Vercel tells the site that it is live (`VERCEL_ENV=production`). On another host, set that variable yourself, for the live site only. The build log says which one it is: `Boost notes: the live site`.
 
 **Important:** The `/boosts` page (which shows recent boosts and replies from the Nostr network) only works if you set up a Nostr account for the site using the steps above. Without Nostr keys configured, the boosts page will show "Loading boosts from Nostr relays..." but won't display any boosts.
 

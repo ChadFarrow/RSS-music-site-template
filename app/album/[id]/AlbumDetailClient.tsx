@@ -403,7 +403,8 @@ export default function AlbumDetailClient({ albumTitle, initialAlbum }: AlbumDet
       ...track,
       artist: album.artist,
       album: album.title,
-      image: track.image || album.coverArt
+      image: track.image || album.coverArt,
+      paymentRecipients: extractTrackPaymentRecipients(track, album) || undefined
     }));
     
     globalPlayAlbum(audioTracks, 0, album.title);
@@ -416,7 +417,8 @@ export default function AlbumDetailClient({ albumTitle, initialAlbum }: AlbumDet
       ...t,
       artist: album.artist,
       album: album.title,
-      image: t.image || album.coverArt
+      image: t.image || album.coverArt,
+      paymentRecipients: extractTrackPaymentRecipients(t, album) || undefined
     }));
     
     

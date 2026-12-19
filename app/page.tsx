@@ -15,7 +15,7 @@ import { generateAlbumSlug } from '@/lib/url-utils';
 import { getSiteName } from '@/lib/site-config';
 import { SiteLogo } from '@/lib/image-helpers';
 import { Album, Track } from '@/lib/types/album';
-import { extractPaymentRecipients } from '@/lib/payment-recipient-utils';
+import { extractPaymentRecipients, extractTrackPaymentRecipients } from '@/lib/payment-recipient-utils';
 import PaymentSplitsDisplay from '@/components/PaymentSplitsDisplay';
 import { createBoostMetadata } from '@/lib/boost-metadata-utils';
 import { fetchAlbumsWithFallback } from '@/lib/album-fetch-utils';
@@ -359,7 +359,8 @@ export default function HomePage() {
         ...track,
         artist: album.artist,
         album: album.title,
-        image: track.image || album.coverArt
+        image: track.image || album.coverArt,
+        paymentRecipients: extractTrackPaymentRecipients(track, album) || undefined
       }));
       
       globalPlayAlbum(audioTracks, 0, album.title);
@@ -870,7 +871,7 @@ export default function HomePage() {
               {/* Payment Splits Display */}
               {boostAmount > 0 && (
                 <PaymentSplitsDisplay
-                  recipients={extractPaymentRecipients(selectedAlbum, selectedAlbum.tracks?.[0])}
+                  recipients={extractPaymentRecipients(selectedAlbum)}
                   totalAmount={boostAmount}
                   fallbackRecipient={{
                     address: "03740ea02585ed87b83b2f76317a4562b616bd7b8ec3f925be6596932b2003fc9e",
@@ -920,7 +921,7 @@ export default function HomePage() {
                 onSuccess={handleBoostSuccess}
                 onError={handleBoostError}
                 className="w-full !mt-6"
-                recipients={extractPaymentRecipients(selectedAlbum, selectedAlbum.tracks?.[0]) || undefined}
+                recipients={extractPaymentRecipients(selectedAlbum) || undefined}
                 recipient="03740ea02585ed87b83b2f76317a4562b616bd7b8ec3f925be6596932b2003fc9e"
                 enableBoosts={true}
                 boostMetadata={createBoostMetadata({
