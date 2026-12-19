@@ -169,6 +169,8 @@ Lightning/Value4Value payments are **optional** but fully supported. To enable L
 - Lightning Addresses: user@getalby.com, user@strike.me, etc.
 - Node Pubkeys: Direct keysend to Lightning node addresses, with the `customKey` and `customValue` of each payee in your feed
 
+A payee whose payment fails stops no other payee, and the listener reads who it was. So never skip a node in the code because it is offline.
+
 **Test a boost without a wallet or a payment** (a production build with `NEXT_PUBLIC_ENABLE_LIGHTNING=true`; the second one needs macOS and Chrome):
 ```bash
 npx tsx scripts/check-boost-payments.ts

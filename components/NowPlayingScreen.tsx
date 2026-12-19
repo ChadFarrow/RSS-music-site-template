@@ -9,6 +9,7 @@ import { useSwipeGestures } from '@/hooks/useSwipeGestures';
 import { extractColorsFromImage, createAlbumBackground, createTextOverlay, createButtonStyles, ExtractedColors } from '@/lib/color-utils';
 import { performanceMonitor, getMobileOptimizations, getCachedColors, debounce } from '@/lib/performance-utils';
 import { BitcoinConnectPayment } from '@/components/BitcoinConnect';
+import { toast } from '@/components/Toast';
 import { useBitcoinConnect } from '@/contexts/BitcoinConnectContext';
 import { getSiteName } from '@/lib/site-config';
 import confetti from 'canvas-confetti';
@@ -456,6 +457,7 @@ const NowPlayingScreen: React.FC<NowPlayingScreenProps> = ({ isOpen, onClose }) 
 
   const handleBoostError = (error: string) => {
     console.error('Boost failed:', error);
+    toast.error('Failed to send boost');
   };
 
   // Fetch album data to get podcast:value splits (fallback only)
