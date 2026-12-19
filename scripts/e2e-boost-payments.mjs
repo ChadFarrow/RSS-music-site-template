@@ -45,7 +45,8 @@ function check(lane, condition, message) {
 }
 
 // ---------- the albums, and what a boost of 50 sats pays ----------
-const NODE = { shared: `02${'a'.repeat(64)}`, fountain: `03${'f'.repeat(64)}`, plain: `03${'b'.repeat(64)}`, badKey: `02${'c'.repeat(64)}` };
+const NODE = { shared: `02${'a'.repeat(64)}`, fountain: `03${'f'.repeat(64)}`, plain: `03${'b'.repeat(64)}`, badKey: `02${'c'.repeat(64)}`, gone: `02${'d'.repeat(64)}`,
+  back: '035ad2c954e264004986da2d9499e1732e5175e1dcef2453c921c6cdcc3536e9d8' }; // a real node: the app paid it nothing from September 2025 to December 2026
 const value = (method, ...recipients) => ({ value: { type: 'lightning', method, recipients } });
 const row = (type, name, address, split, more) => ({ type, name, address, split, ...more });
 const pair = (customKey, customValue) => ({ customKey, customValue });
@@ -66,6 +67,8 @@ const FIXTURES = SHOW.length > 0
       value('lnaddress', row('node', 'A', NODE.shared, 50, pair('696969', 'user-a')), row('lnaddress', 'B', 'b@wavlake.example', 30), row('node', 'C', NODE.plain, 10), row('node', 'D', NODE.badKey, 10, pair('7629169', 'not a boostagram')))),
     album('E2E Plain', value('lnaddress', row('lnaddress', 'Artist', 'plain@wavlake.example', 80), row('lnaddress', 'Site', 'site@wavlake.example', 20)), value('lnaddress', row('lnaddress', 'Artist', 'plain@wavlake.example', 80), row('lnaddress', 'Site', 'site@wavlake.example', 20))),
     album('E2E Greedy', value('lnaddress', row('lnaddress', 'Greedy', 'greedy@wavlake.example', 50), row('lnaddress', 'Honest', 'honest@wavlake.example', 50)), {}),
+    album('E2E Offline', value('keysend', row('node', 'Back', NODE.back, 20), row('node', 'Gone', NODE.gone, 30), row('node', 'Plain', NODE.plain, 50)), {}),
+    album('E2E Gone', value('keysend', row('node', 'Gone', NODE.gone, 100)), {}),
   ];
 /** Payee, sats and the payee's own record of each payment. */
 const PAYS = {
@@ -75,6 +78,7 @@ const PAYS = {
   bothSong: [`${NODE.shared} 25 696969=user-a`, 'b@wavlake.example 15', `${NODE.plain} 5`, `${NODE.badKey} 5`],
   plain: ['plain@wavlake.example 40', 'site@wavlake.example 10'],
   greedy: ['honest@wavlake.example 25'],
+  offline: [`${NODE.back} 10`, `${NODE.plain} 25`],
 };
 // An invoice that the app can read, for each amount that a row of these boosts can have
 const INVOICES = Object.fromEntries([...Array.from({ length: 100 }, (_, i) => (i + 1) * 1000), 5000000]
@@ -123,11 +127,12 @@ wss.on('connection', (socket, request) => {
     socket.send(JSON.stringify(['OK', ev.id, true, '']));
     if (ev.kind !== 23194) { notes.push({ relay: request.url.slice(1), event: ev }); return; }
     const { method, params } = JSON.parse(await nip04.decrypt(walletSk, ev.pubkey, ev.content));
-    if (method.startsWith('pay_')) nwcPaid.push({ method, params });
+    const gone = params?.pubkey === NODE.gone;
+    if (method.startsWith('pay_') && !gone) nwcPaid.push({ method, params });
     const result = method === 'get_info' ? { alias: 'e2e', methods: METHODS } : method === 'get_balance' ? { balance: 1e6 } : { preimage: '00'.repeat(32) };
     const reply = finalizeEvent({
       kind: 23195, created_at: Math.floor(Date.now() / 1000), tags: [['p', ev.pubkey], ['e', ev.id]],
-      content: await nip04.encrypt(walletSk, ev.pubkey, JSON.stringify({ result_type: method, result })),
+      content: await nip04.encrypt(walletSk, ev.pubkey, JSON.stringify(gone ? { result_type: method, error: { code: 'PAYMENT_FAILED', message: 'no route' } } : { result_type: method, result })),
     }, walletSk);
     for (const [id, filters] of subs) if (filters.some((f) => matchFilter(f, reply))) socket.send(JSON.stringify(['EVENT', id, reply]));
   });
@@ -227,7 +232,7 @@ function inPage(nwcUrl, fixtures, slugs, invoices) {
     localStorage.setItem('bc:config', JSON.stringify({ connectorName: 'NWC', connectorType: 'nwc.generic', nwcUrl }));
     return;
   }
-  const pay = (list) => async (what) => { list.push(structuredClone(what)); return { preimage: '00' }; };
+  const pay = (list) => async (what) => { if (/^02d{64}$/.test(what.destination)) throw new Error('no route'); list.push(structuredClone(what)); return { preimage: '00' }; };
   window.webln = { enabled: true, enable: async () => {}, keysend: pay(window.__paid.keysends), sendPayment: pay(window.__paid.invoices) };
 }
 
@@ -266,12 +271,17 @@ async function openTab(browserContextId, { screen, nwc = false }) {
   };
   const must = async (fn, args, what) => { if (!await until(fn, args)) throw new Error(what); };
   const tab = {
-    run, must,
+    run, must, until,
     go: async (path, ready) => { await cdp('Page.navigate', { url: BASE + path }); await must(ready, [], `${path} did not get ready`); await sleep(500); },
     /** Send a boost in the window that `open` opens. The answer is its payments, as lines of PAYS. */
     boost: async (lane, open, count) => {
       await open();
-      await must(() => [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Send 50 sats' && !b.disabled), [], 'no "Send 50 sats"');
+      // The site looks for the wallet after a load, on focus and each minute. On a busy machine the first look can miss it
+      await must(() => {
+        const ready = [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Send 50 sats' && !b.disabled);
+        if (!ready) window.dispatchEvent(new Event('focus'));
+        return ready;
+      }, [], 'no "Send 50 sats"');
       await run((text) => {
         const t = [...document.querySelectorAll('textarea')].pop();
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, text);
@@ -303,6 +313,15 @@ async function openTab(browserContextId, { screen, nwc = false }) {
   return tab;
 }
 
+/** A boost with a payee that was not paid says so, and no other boost does. */
+async function saysWho(lane, tab, name) {
+  const text = await tab.run(() => [...document.querySelectorAll('p')].map((p) => p.textContent).find((t) => t.includes('had a problem')) || '');
+  check(lane, name ? text.startsWith('Boost sent, but 1 of ') && text.includes(name) : !text, name ? `the listener reads who was not paid: ${text}` : 'no warning: each payee was paid');
+  if (!name) return;
+  const size = await tab.run(() => { const b = document.querySelector('button[aria-label="Close"]'); const { width, height } = b.getBoundingClientRect(); b.click(); return Math.min(width, height); });
+  check(lane, size >= 24 && !await tab.run(() => document.body.innerText.includes('had a problem')), `and closes it, with a button of ${size} px`);
+}
+
 const boostButtons = () => [...document.querySelectorAll('button')].filter((x) => x.textContent.trim() === 'Boost').length > 1;
 // The songs' Boost buttons come after the album's own one
 const press = (tab, n) => () => tab.run((i) => [...document.querySelectorAll('button')].filter((x) => x.textContent.trim() === 'Boost')[i].click(), n);
@@ -329,9 +348,17 @@ const lanes = {
       ['E2E Both', 1, PAYS.bothSong, 'keysend and addresses, a payee with no pair, one with a bad customKey'],
       ['E2E Plain', 1, PAYS.plain, 'a normal song'],
       ['E2E Greedy', 1, PAYS.greedy, 'a payee whose invoice asks for 5000 sats gets nothing, the other one is paid'],
+      ['E2E Offline', 1, PAYS.offline, 'a node that is offline stops no other payee'],
     ]) {
       await tab.go(`/album/${slug(title)}`, boostButtons);
       equalPays(lane, await tab.boost(lane, press(tab, n), want.length), want, what);
+      await saysWho(lane, tab, { 'E2E Greedy': 'Greedy', 'E2E Offline': 'Payment to Gone error: no route' }[title]);
+    }
+    const failed = () => [...document.querySelectorAll('p')].some((p) => p.textContent === 'Failed to send boost');
+    for (const [from, open] of [['the album page', press(tab, 1)], ['Now Playing', async () => { await tab.run(() => [...document.querySelectorAll('button')].find((x) => /^Play/.test(x.textContent.trim())).click()); await nowPlaying(tab)(); }]]) {
+      await tab.go('/album/e2e-gone', boostButtons);
+      equalPays(lane, await tab.boost(lane, open, 0), [], `${from}: the one payee is offline, so nobody is paid`);
+      check(lane, await tab.until(failed, [], 3000) === true, `${from} says that the boost failed`);
     }
     await tab.go('/album/e2e-both', boostButtons);
     await press(tab, 0)();
@@ -374,10 +401,11 @@ const lanes = {
   // No window.webln (Bitcoin Connect 3 makes none): lib/nwc-service.ts pays with the NWC string
   async nwc(lane, context) {
     const tab = await openTab(context, { screen: DESKTOP, nwc: true });
-    for (const [title, n, want, what] of [['E2E Old', 1, PAYS.old('track-1'), 'old Wavlake feed, a song'], ['E2E New', 1, PAYS.new, 'new Wavlake feed, a song'], ['E2E Both', 1, PAYS.bothSong, 'both types'], ['E2E Greedy', 1, PAYS.greedy, 'a payee that asks for more gets nothing']]) {
+    for (const [title, n, want, what] of [['E2E Old', 1, PAYS.old('track-1'), 'old Wavlake feed, a song'], ['E2E New', 1, PAYS.new, 'new Wavlake feed, a song'], ['E2E Both', 1, PAYS.bothSong, 'both types'], ['E2E Greedy', 1, PAYS.greedy, 'a payee that asks for more gets nothing'], ['E2E Offline', 1, PAYS.offline, 'a node that is offline stops no other payee']]) {
       await tab.go(`/album/${slug(title)}`, boostButtons);
       check(lane, await tab.run(() => !window.webln), 'the page has no WebLN');
       equalPays(lane, await tab.boost(lane, press(tab, n), want.length), want, `${what}, over NWC`);
+      await saysWho(lane, tab, { 'E2E Greedy': 'Greedy', 'E2E Offline': 'Payment to Gone error: no route' }[title]);
     }
     await tab.go('/', cards);
     equalPays(lane, await tab.boost(lane, inCard(tab, 'E2E Both', 'button[aria-label^="Boost "]'), PAYS.bothAlbum.length), PAYS.bothAlbum, 'two users of one shared node, from the home page, over NWC');
